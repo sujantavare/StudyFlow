@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>StudyFlow browser tests</title>
+<h1>StudyFlow browser tests</h1>
+<pre aria-live="polite"></pre>
+<iframe width="360" height="740" title="Isolated test planner"></iframe>
+<script type="module">
+const frame=document.querySelector('iframe')
+const log=document.querySelector('pre')
+function check(ok,label){
+  if(!ok)throw new Error(label)
+  log.textContent+='PASS '+label+'\n'
+}
+// Give the real app an isolated storage implementation before its module runs.
+const html=await (await fetch('./index.html')).text()
+window.testStore=new Map()
+const boot=html.replace('<head>',`<head><script>
+  Object.defineProperty(window,'localStorage',{value:{
+    getItem:key=>parent.testStore.get(key)??null,
+    setItem:(key,value)=>parent.testStore.set(key,value)
+  }})
+<\/script>`)
+function load(){
+  return new Promise(resolve=>{
+    frame.onload=()=>resolve(frame.contentDocument)
+    frame.srcdoc=boot
+  })
+}
+try{
+  let doc=await load()
+  const find=s=>doc.querySelector(s)
+  const click=action=>find('[data-action="'+action+'"]').click()
+  function add(action,name){
+    click(action)
+    find('[name=name]').value=name
+    find('form').requestSubmit()
+  }
+  check(find('.hero')&&find('.grid'),'Dashboard loads')
+  click('clear')
+  find('form').requestSubmit()
+  add('courses','History & Society')
+  add('modules','Origins')
+  add('addTo','Read <chapter>')
+  check(find('.task').textContent.includes('Origins')&&find('.task strong').textContent==='Read <chapter>','Nested assignment and literal text')
+  find('.task').click()
+  find('[name=name]').value='Read chapter 2'
+  find('form').requestSubmit()
+  check(find('.task strong').textContent==='Read chapter 2','Edit assignment')
+  find('[data-task]').click()
+  doc=await load()
+  check(find('progress').value===1&&!find('.task'),'Completion persists after reload')
+  check(doc.documentElement.scrollWidth<=360,'Phone layout fits')
+  find('[data-id=completed]').click()
+  find('[data-task]').click()
+  find('[data-id=open]').click()
+  check(find('.task strong').textContent==='Read chapter 2','Reopen completed work')
+  let exported
+  frame.contentWindow.HTMLAnchorElement.prototype.click=function(){exported=this.href}
+  click('data')
+  click('export')
+  const backup=await (await fetch(exported)).text()
+  check(JSON.parse(backup).assignments[0].name==='Read chapter 2','Export contains edited assignment')
+  click('close')
+  async function upload(text){
+    const transfer=new DataTransfer()
+    transfer.items.add(new File([text],'backup.json',{type:'application/json'}))
+    const input=find('#upload')
+    input.files=transfer.files
+    await input.onchange({target:input})
+  }
+  await upload('{}')
+  check(find('#title').textContent==='Import failed'&&find('.task'),'Bad import preserves planner')
+  click('close')
+  find('.task').click()
+  click('delete')
+  find('form').requestSubmit()
+  check(!find('.task'),'Delete assignment')
+  await upload(backup)
+  check(!find('.task')&&find('#title').textContent==='Replace planner?','Import waits for confirmation')
+  find('form').requestSubmit()
+  check(find('.task strong').textContent==='Read chapter 2','Backup restores assignment')
+  find('.today').click()
+  check(find('.agenda .task'),'Calendar opens daily agenda')
+  log.textContent+='All checks passed.'
+}catch(error){
+  log.textContent+='FAIL '+error.stack
+}
+</script>
+</html>
